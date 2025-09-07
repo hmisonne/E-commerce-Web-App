@@ -53,8 +53,10 @@
 			<div id="total" style=" text-align: right">
 				<span id="subtotal">Subtotal: ${{subtotal}}</span>
 			</div>
+			<div class="text-right mt-3">
+				<a href="{{ url_for('checkout') }}" class="btn btn-success btn-lg">Proceed to Checkout (${{ subtotal }})</a>
+			</div>
 		</div>
 	{% endif %}
 </div>
-<!-- <a href="/checkout">Proceed to checkout</a> -->
 {% endblock content %}

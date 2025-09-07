@@ -141,3 +141,34 @@ def removeFromCart(product_id):
     db.session.commit()
     flash('Your item has been removed from your cart!', 'success')
     return redirect(url_for('cart'))
+
+@app.route("/checkout", methods=['GET', 'POST'])
+@login_required
+def checkout():
+    noOfItems = getLoginDetails()
+    cart = Products.query.join(Cart).add_columns(Cart.quantity, Products.price, Products.name, Products.id).filter_by(buyer=current_user).all()
+    
+    if not cart:
+        flash('Your cart is empty!', 'warning')
+        return redirect(url_for('select_products'))
+    
+    subtotal = 0
+    for item in cart:
+        subtotal += int(item.price) * int(item.quantity)
+    
+    if request.method == 'POST':
+        # Process the order - clear the cart
+        Cart.query.filter_by(buyer=current_user).delete()
+        db.session.commit()
+        
+        flash(f'Order completed successfully! Total: ${subtotal}', 'success')
+        return redirect(url_for('order_confirmation', total=subtotal))
+    
+    return render_template('checkout.html', cart=cart, subtotal=subtotal, noOfItems=noOfItems)
+
+@app.route("/order_confirmation")
+@login_required
+def order_confirmation():
+    noOfItems = getLoginDetails()
+    total = request.args.get('total', 0)
+    return render_template('order_confirmation.html', total=total, noOfItems=noOfItems)
