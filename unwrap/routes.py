@@ -7,6 +7,12 @@ from unwrap.models import User, Products, Cart
 from flask_login import login_user, current_user, logout_user, login_required
 from sqlalchemy import func, update
 
+from datadog import initialize, statsd
+from ddtrace import tracer
+import time
+initialize(statsd_host='127.0.0.1', statsd_port=8125)
+
+
 def getLoginDetails():
     if current_user.is_authenticated:
         noOfItems = Cart.query.filter_by(buyer=current_user).count()
@@ -145,26 +151,48 @@ def removeFromCart(product_id):
 @app.route("/checkout", methods=['GET', 'POST'])
 @login_required
 def checkout():
-    noOfItems = getLoginDetails()
-    cart = Products.query.join(Cart).add_columns(Cart.quantity, Products.price, Products.name, Products.id).filter_by(buyer=current_user).all()
+    start_time = time.time()
     
-    if not cart:
-        flash('Your cart is empty!', 'warning')
-        return redirect(url_for('select_products'))
-    
-    subtotal = 0
-    for item in cart:
-        subtotal += int(item.price) * int(item.quantity)
-    
-    if request.method == 'POST':
-        # Process the order - clear the cart
-        Cart.query.filter_by(buyer=current_user).delete()
-        db.session.commit()
+    try:
+        noOfItems = getLoginDetails()
+        cart = Products.query.join(Cart).add_columns(Cart.quantity, Products.price, Products.name, Products.id).filter_by(buyer=current_user).all()
         
-        flash(f'Order completed successfully! Total: ${subtotal}', 'success')
-        return redirect(url_for('order_confirmation', total=subtotal))
+        if not cart:
+            flash('Your cart is empty!', 'warning')
+            return redirect(url_for('select_products'))
+        
+        subtotal = 0
+        for item in cart:
+            subtotal += int(item.price) * int(item.quantity)
+        
+        if request.method == 'POST':
+            # Create custom span for order processing
+            with tracer.trace("checkout.process_order", service="ecommerce-flask-app") as span:
+                span.set_tag("order.value", subtotal)
+                span.set_tag("cart.items", len(cart))
+                span.set_tag("user.id", current_user.id)
+                
+                # Track checkout attempt
+                statsd.increment('ecommerce.checkout.started')
+                
+                # Process the order - clear the cart
+                Cart.query.filter_by(buyer=current_user).delete()
+                db.session.commit()
+                
+                # Track successful order
+                statsd.increment('ecommerce.checkout.completed')
+                statsd.histogram('ecommerce.order.value', subtotal)
+            
+            flash(f'Order completed successfully! Total: ${subtotal}', 'success')
+            return redirect(url_for('order_confirmation', total=subtotal))
+        
+        return render_template('checkout.html', cart=cart, subtotal=subtotal, noOfItems=noOfItems)
     
-    return render_template('checkout.html', cart=cart, subtotal=subtotal, noOfItems=noOfItems)
+    finally:
+        # Calculate and send latency metric
+        latency = (time.time() - start_time) * 1000  # Convert to milliseconds
+        statsd.histogram('ecommerce.checkout.latency', latency)
+        statsd.timing('ecommerce.checkout.response_time', latency)
 
 @app.route("/order_confirmation")
 @login_required
