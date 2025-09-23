@@ -6,3 +6,5 @@ flask_wtf
 wtforms
 sqlalchemy
 email_validator
+ddtrace
+datadog
